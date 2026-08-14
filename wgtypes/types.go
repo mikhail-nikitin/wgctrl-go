@@ -64,6 +64,10 @@ type Device struct {
 	// take action on outgoing WireGuard packets.
 	FirewallMark int
 
+	// AmneziaWG contains AmneziaWG-specific device settings. It is nil for
+	// ordinary WireGuard devices.
+	AmneziaWG *AmneziaWG
+
 	// Peers is the list of network peers associated with this device.
 	Peers []Peer
 }
@@ -177,6 +181,11 @@ type Peer struct {
 	// A value of 0 indicates that persistent keepalives are disabled.
 	PersistentKeepaliveInterval time.Duration
 
+	// PersistentKeepaliveIntervalRange contains the full AmneziaWG v3.0
+	// keepalive interval range. PersistentKeepaliveInterval contains the
+	// range's minimum value for compatibility with WireGuard callers.
+	PersistentKeepaliveIntervalRange Uint32Range
+
 	// LastHandshakeTime indicates the most recent time a handshake was performed
 	// with this peer.
 	//
@@ -223,6 +232,9 @@ type Config struct {
 	// If non-nil and set to 0, the firewall mark will be cleared.
 	FirewallMark *int
 
+	// AmneziaWG specifies AmneziaWG-specific configuration, if not nil.
+	AmneziaWG *AmneziaWGConfig
+
 	// ReplacePeers specifies if the Peers in this configuration should replace
 	// the existing peer list, instead of appending them to the existing list.
 	ReplacePeers bool
@@ -264,6 +276,11 @@ type PeerConfig struct {
 	//
 	// A non-nil value of 0 will clear the persistent keepalive interval.
 	PersistentKeepaliveInterval *time.Duration
+
+	// PersistentKeepaliveIntervalRange specifies an AmneziaWG v3.0 keepalive
+	// interval range, if not nil. It takes precedence over
+	// PersistentKeepaliveInterval when both fields are set.
+	PersistentKeepaliveIntervalRange *Uint32Range
 
 	// ReplaceAllowedIPs specifies if the allowed IPs specified in this peer
 	// configuration should replace any existing ones, instead of appending them

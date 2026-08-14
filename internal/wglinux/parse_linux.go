@@ -11,6 +11,7 @@ import (
 
 	"github.com/mdlayher/genetlink"
 	"github.com/mdlayher/netlink"
+	"github.com/mdlayher/netlink/nlenc"
 	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
@@ -19,11 +20,15 @@ import (
 // automatically merging peer lists from subsequent messages into the Device
 // from the first message.
 func parseDevice(msgs []genetlink.Message) (*wgtypes.Device, error) {
+	return parseDeviceProtocol(msgs, false, unix.WG_GENL_VERSION)
+}
+
+func parseDeviceProtocol(msgs []genetlink.Message, amneziaWG bool, version uint8) (*wgtypes.Device, error) {
 	var first wgtypes.Device
 	knownPeers := make(map[wgtypes.Key]int)
 
 	for i, m := range msgs {
-		d, err := parseDeviceLoop(m)
+		d, err := parseDeviceLoopProtocol(m, amneziaWG, version)
 		if err != nil {
 			return nil, err
 		}
@@ -51,12 +56,19 @@ func parseDevice(msgs []genetlink.Message) (*wgtypes.Device, error) {
 
 // parseDeviceLoop parses a Device from a single generic netlink message.
 func parseDeviceLoop(m genetlink.Message) (*wgtypes.Device, error) {
+	return parseDeviceLoopProtocol(m, false, unix.WG_GENL_VERSION)
+}
+
+func parseDeviceLoopProtocol(m genetlink.Message, amneziaWG bool, version uint8) (*wgtypes.Device, error) {
 	ad, err := netlink.NewAttributeDecoder(m.Data)
 	if err != nil {
 		return nil, err
 	}
 
 	d := wgtypes.Device{Type: wgtypes.LinuxKernel}
+	if amneziaWG {
+		d.AmneziaWG = &wgtypes.AmneziaWG{}
+	}
 	for ad.Next() {
 		switch ad.Type() {
 		case unix.WGDEVICE_A_IFINDEX:
@@ -72,6 +84,52 @@ func parseDeviceLoop(m genetlink.Message) (*wgtypes.Device, error) {
 			d.ListenPort = int(ad.Uint16())
 		case unix.WGDEVICE_A_FWMARK:
 			d.FirewallMark = int(ad.Uint32())
+		case amneziaWGDeviceAJc:
+			amneziaWGState(&d).Jc = ad.Uint16()
+		case amneziaWGDeviceAJmin:
+			amneziaWGState(&d).Jmin = ad.Uint16()
+		case amneziaWGDeviceAJmax:
+			amneziaWGState(&d).Jmax = ad.Uint16()
+		case amneziaWGDeviceAS1:
+			amneziaWGState(&d).S1 = ad.Uint16()
+		case amneziaWGDeviceAS2:
+			amneziaWGState(&d).S2 = ad.Uint16()
+		case amneziaWGDeviceAS3:
+			amneziaWGState(&d).S3 = ad.Uint16()
+		case amneziaWGDeviceAS4:
+			amneziaWGState(&d).S4 = ad.Uint16()
+		case amneziaWGDeviceAH1:
+			ad.Do(parseHeaderRange(&amneziaWGState(&d).H1, version))
+		case amneziaWGDeviceAH2:
+			ad.Do(parseHeaderRange(&amneziaWGState(&d).H2, version))
+		case amneziaWGDeviceAH3:
+			ad.Do(parseHeaderRange(&amneziaWGState(&d).H3, version))
+		case amneziaWGDeviceAH4:
+			ad.Do(parseHeaderRange(&amneziaWGState(&d).H4, version))
+		case amneziaWGDeviceAI1:
+			amneziaWGState(&d).I1 = ad.String()
+		case amneziaWGDeviceAI2:
+			amneziaWGState(&d).I2 = ad.String()
+		case amneziaWGDeviceAI3:
+			amneziaWGState(&d).I3 = ad.String()
+		case amneziaWGDeviceAI4:
+			amneziaWGState(&d).I4 = ad.String()
+		case amneziaWGDeviceAI5:
+			amneziaWGState(&d).I5 = ad.String()
+		case amneziaWGDeviceAHeaderProtectionKey:
+			ad.Do(parseKey(&amneziaWGState(&d).HeaderProtectionKey))
+		case amneziaWGDeviceAContentPaddingAddition:
+			amneziaWGState(&d).ContentPaddingAddition = unpackUint16Range(ad.Uint32())
+		case amneziaWGDeviceARekeyAfterTime:
+			amneziaWGState(&d).RekeyAfterTime = unpackUint16Range(ad.Uint32())
+		case amneziaWGDeviceARekeyTimeout:
+			amneziaWGState(&d).RekeyTimeout = unpackUint16Range(ad.Uint32())
+		case amneziaWGDeviceARejectAfterTime:
+			amneziaWGState(&d).RejectAfterTime = unpackUint16Range(ad.Uint32())
+		case amneziaWGDeviceAKeepaliveTimeout:
+			amneziaWGState(&d).KeepaliveTimeout = unpackUint16Range(ad.Uint32())
+		case amneziaWGDeviceAMaxHandshakeAttempts:
+			amneziaWGState(&d).MaxHandshakeAttempts = unpackUint16Range(ad.Uint32())
 		case unix.WGDEVICE_A_PEERS:
 			// Netlink array of peers.
 			//
@@ -82,7 +140,7 @@ func parseDeviceLoop(m genetlink.Message) (*wgtypes.Device, error) {
 				d.Peers = make([]wgtypes.Peer, 0, nad.Len())
 				for nad.Next() {
 					nad.Nested(func(nnad *netlink.AttributeDecoder) error {
-						d.Peers = append(d.Peers, parsePeer(nnad))
+						d.Peers = append(d.Peers, parsePeerProtocol(nnad, amneziaWG, version))
 						return nil
 					})
 				}
@@ -99,8 +157,55 @@ func parseDeviceLoop(m genetlink.Message) (*wgtypes.Device, error) {
 	return &d, nil
 }
 
+func amneziaWGState(d *wgtypes.Device) *wgtypes.AmneziaWG {
+	if d.AmneziaWG == nil {
+		d.AmneziaWG = &wgtypes.AmneziaWG{}
+	}
+
+	return d.AmneziaWG
+}
+
+func parseHeaderRange(r *wgtypes.Uint32Range, version uint8) func([]byte) error {
+	return func(b []byte) error {
+		switch {
+		case version < 2:
+			if len(b) != 4 {
+				return fmt.Errorf("wglinux: unexpected AmneziaWG v1 header size: %d", len(b))
+			}
+			v := nlenc.Uint32(b)
+			*r = wgtypes.Uint32Range{Min: v, Max: v}
+			return nil
+		case version < 3:
+			parsed, err := wgtypes.ParseUint32Range(nlenc.String(b))
+			if err != nil {
+				return err
+			}
+			*r = parsed
+			return nil
+		default:
+			if len(b) != 8 {
+				return fmt.Errorf("wglinux: unexpected AmneziaWG v3 header size: %d", len(b))
+			}
+			*r = unpackUint32Range(nlenc.Uint64(b))
+			return nil
+		}
+	}
+}
+
+func unpackUint32Range(v uint64) wgtypes.Uint32Range {
+	return wgtypes.Uint32Range{Min: uint32(v), Max: uint32(v >> 32)}
+}
+
+func unpackUint16Range(v uint32) wgtypes.Uint32Range {
+	return wgtypes.Uint32Range{Min: uint32(uint16(v)), Max: uint32(uint16(v >> 16))}
+}
+
 // parseAllowedIPs parses a wgtypes.Peer from a netlink attribute payload.
 func parsePeer(ad *netlink.AttributeDecoder) wgtypes.Peer {
+	return parsePeerProtocol(ad, false, unix.WG_GENL_VERSION)
+}
+
+func parsePeerProtocol(ad *netlink.AttributeDecoder, amneziaWG bool, version uint8) wgtypes.Peer {
 	var p wgtypes.Peer
 	for ad.Next() {
 		switch ad.Type() {
@@ -112,7 +217,13 @@ func parsePeer(ad *netlink.AttributeDecoder) wgtypes.Peer {
 			p.Endpoint = &net.UDPAddr{}
 			ad.Do(parseSockaddr(p.Endpoint))
 		case unix.WGPEER_A_PERSISTENT_KEEPALIVE_INTERVAL:
-			p.PersistentKeepaliveInterval = time.Duration(ad.Uint16()) * time.Second
+			if amneziaWG && version >= 3 {
+				r := unpackUint16Range(ad.Uint32())
+				p.PersistentKeepaliveIntervalRange = r
+				p.PersistentKeepaliveInterval = time.Duration(r.Min) * time.Second
+			} else {
+				p.PersistentKeepaliveInterval = time.Duration(ad.Uint16()) * time.Second
+			}
 		case unix.WGPEER_A_LAST_HANDSHAKE_TIME:
 			ad.Do(parseTimespec(&p.LastHandshakeTime))
 		case unix.WGPEER_A_RX_BYTES:

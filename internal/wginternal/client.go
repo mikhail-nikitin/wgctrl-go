@@ -19,3 +19,19 @@ type Client interface {
 	Device(name string) (*wgtypes.Device, error)
 	ConfigureDevice(name string, cfg wgtypes.Config) error
 }
+
+// RequiresAmneziaWG reports whether cfg contains settings that only an
+// AmneziaWG device can apply.
+func RequiresAmneziaWG(cfg wgtypes.Config) bool {
+	if cfg.AmneziaWG != nil {
+		return true
+	}
+
+	for _, p := range cfg.Peers {
+		if p.PersistentKeepaliveIntervalRange != nil {
+			return true
+		}
+	}
+
+	return false
+}

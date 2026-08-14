@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
@@ -40,6 +41,18 @@ func (c *Client) getDevice(device string) (*wgtypes.Device, error) {
 	// TODO(mdlayher): populate interface index too?
 	d.Name = deviceName(device)
 	d.Type = wgtypes.Userspace
+	if isAmneziaWGDevice(device) {
+		if d.AmneziaWG == nil {
+			d.AmneziaWG = &wgtypes.AmneziaWG{}
+		}
+		for i := range d.Peers {
+			p := &d.Peers[i]
+			if p.PersistentKeepaliveIntervalRange == (wgtypes.Uint32Range{}) && p.PersistentKeepaliveInterval > 0 {
+				seconds := uint32(p.PersistentKeepaliveInterval / time.Second)
+				p.PersistentKeepaliveIntervalRange = wgtypes.Uint32Range{Min: seconds, Max: seconds}
+			}
+		}
+	}
 
 	return d, nil
 }
@@ -132,7 +145,61 @@ func (dp *deviceParser) Parse(key, value string) {
 		dp.d.ListenPort = dp.parseInt(value)
 	case "fwmark":
 		dp.d.FirewallMark = dp.parseInt(value)
+	case "jc":
+		dp.amneziaWG().Jc = dp.parseUint16(value)
+	case "jmin":
+		dp.amneziaWG().Jmin = dp.parseUint16(value)
+	case "jmax":
+		dp.amneziaWG().Jmax = dp.parseUint16(value)
+	case "s1":
+		dp.amneziaWG().S1 = dp.parseUint16(value)
+	case "s2":
+		dp.amneziaWG().S2 = dp.parseUint16(value)
+	case "s3":
+		dp.amneziaWG().S3 = dp.parseUint16(value)
+	case "s4":
+		dp.amneziaWG().S4 = dp.parseUint16(value)
+	case "h1":
+		dp.amneziaWG().H1 = dp.parseRange(value)
+	case "h2":
+		dp.amneziaWG().H2 = dp.parseRange(value)
+	case "h3":
+		dp.amneziaWG().H3 = dp.parseRange(value)
+	case "h4":
+		dp.amneziaWG().H4 = dp.parseRange(value)
+	case "i1":
+		dp.amneziaWG().I1 = value
+	case "i2":
+		dp.amneziaWG().I2 = value
+	case "i3":
+		dp.amneziaWG().I3 = value
+	case "i4":
+		dp.amneziaWG().I4 = value
+	case "i5":
+		dp.amneziaWG().I5 = value
+	case "header_protection_key":
+		dp.amneziaWG().HeaderProtectionKey = dp.parseKey(value)
+	case "content_padding_addition":
+		dp.amneziaWG().ContentPaddingAddition = dp.parseRange(value)
+	case "rekey_after_time":
+		dp.amneziaWG().RekeyAfterTime = dp.parseRange(value)
+	case "rekey_timeout":
+		dp.amneziaWG().RekeyTimeout = dp.parseRange(value)
+	case "reject_after_time":
+		dp.amneziaWG().RejectAfterTime = dp.parseRange(value)
+	case "keepalive_timeout":
+		dp.amneziaWG().KeepaliveTimeout = dp.parseRange(value)
+	case "max_handshake_attempts":
+		dp.amneziaWG().MaxHandshakeAttempts = dp.parseRange(value)
 	}
+}
+
+func (dp *deviceParser) amneziaWG() *wgtypes.AmneziaWG {
+	if dp.d.AmneziaWG == nil {
+		dp.d.AmneziaWG = &wgtypes.AmneziaWG{}
+	}
+
+	return dp.d.AmneziaWG
 }
 
 // curPeer returns the current Peer being parsed so its fields can be populated.
@@ -165,7 +232,11 @@ func (dp *deviceParser) peerParse(key, value string) {
 	case "rx_bytes":
 		p.ReceiveBytes = dp.parseInt64(value)
 	case "persistent_keepalive_interval":
-		p.PersistentKeepaliveInterval = time.Duration(dp.parseInt(value)) * time.Second
+		r := dp.parseRange(value)
+		if strings.Contains(value, "-") {
+			p.PersistentKeepaliveIntervalRange = r
+		}
+		p.PersistentKeepaliveInterval = time.Duration(r.Min) * time.Second
 	case "allowed_ip":
 		cidr := dp.parseCIDR(value)
 		if cidr != nil {
@@ -174,6 +245,34 @@ func (dp *deviceParser) peerParse(key, value string) {
 	case "protocol_version":
 		p.ProtocolVersion = dp.parseInt(value)
 	}
+}
+
+func (dp *deviceParser) parseUint16(s string) uint16 {
+	if dp.err != nil {
+		return 0
+	}
+
+	v, err := strconv.ParseUint(s, 10, 16)
+	if err != nil {
+		dp.err = err
+		return 0
+	}
+
+	return uint16(v)
+}
+
+func (dp *deviceParser) parseRange(s string) wgtypes.Uint32Range {
+	if dp.err != nil {
+		return wgtypes.Uint32Range{}
+	}
+
+	r, err := wgtypes.ParseUint32Range(s)
+	if err != nil {
+		dp.err = err
+		return wgtypes.Uint32Range{}
+	}
+
+	return r
 }
 
 // parseKey parses a Key from a hex string.

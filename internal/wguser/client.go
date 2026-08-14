@@ -82,6 +82,9 @@ func (c *Client) ConfigureDevice(name string, cfg wgtypes.Config) error {
 		if name != deviceName(d) {
 			continue
 		}
+		if wginternal.RequiresAmneziaWG(cfg) && !isAmneziaWGDevice(d) {
+			continue
+		}
 
 		return c.configureDevice(d, cfg)
 	}

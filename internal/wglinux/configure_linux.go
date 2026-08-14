@@ -18,6 +18,10 @@ import (
 // configAttrs creates the required encoded netlink attributes to configure
 // the device specified by name using the non-nil fields in cfg.
 func configAttrs(name string, cfg wgtypes.Config) ([]byte, error) {
+	return configAttrsProtocol(name, cfg, false, unix.WG_GENL_VERSION)
+}
+
+func configAttrsProtocol(name string, cfg wgtypes.Config, amneziaWG bool, version uint8) ([]byte, error) {
 	ae := netlink.NewAttributeEncoder()
 	ae.String(unix.WGDEVICE_A_IFNAME, name)
 
@@ -33,6 +37,15 @@ func configAttrs(name string, cfg wgtypes.Config) ([]byte, error) {
 		ae.Uint32(unix.WGDEVICE_A_FWMARK, uint32(*cfg.FirewallMark))
 	}
 
+	if cfg.AmneziaWG != nil {
+		if !amneziaWG {
+			return nil, fmt.Errorf("wglinux: AmneziaWG configuration requires an AmneziaWG device")
+		}
+		if err := encodeAmneziaWG(ae, *cfg.AmneziaWG, version); err != nil {
+			return nil, err
+		}
+	}
+
 	if cfg.ReplacePeers {
 		ae.Uint32(unix.WGDEVICE_A_FLAGS, unix.WGDEVICE_F_REPLACE_PEERS)
 	}
@@ -42,7 +55,7 @@ func configAttrs(name string, cfg wgtypes.Config) ([]byte, error) {
 		ae.Nested(unix.WGDEVICE_A_PEERS, func(nae *netlink.AttributeEncoder) error {
 			// Netlink arrays use type as an array index.
 			for i, p := range cfg.Peers {
-				nae.Nested(uint16(i), encodePeer(p))
+				nae.Nested(uint16(i), encodePeerProtocol(p, amneziaWG, version))
 			}
 
 			return nil
@@ -50,6 +63,117 @@ func configAttrs(name string, cfg wgtypes.Config) ([]byte, error) {
 	}
 
 	return ae.Encode()
+}
+
+func encodeAmneziaWG(ae *netlink.AttributeEncoder, cfg wgtypes.AmneziaWGConfig, version uint8) error {
+	uint16Field := func(typ uint16, value *uint16) {
+		if value != nil {
+			ae.Uint16(typ, *value)
+		}
+	}
+	headerField := func(name string, typ uint16, value *wgtypes.Uint32Range) error {
+		if value == nil {
+			return nil
+		}
+		if !value.Valid() {
+			return fmt.Errorf("wglinux: invalid %s range: %s", name, value)
+		}
+
+		switch {
+		case version < 2:
+			if value.Min != value.Max {
+				return fmt.Errorf("wglinux: %s ranges require AmneziaWG generic netlink version 2 or newer", name)
+			}
+			ae.Uint32(typ, value.Min)
+		case version < 3:
+			ae.String(typ, value.String())
+		default:
+			ae.Uint64(typ, packUint32Range(*value))
+		}
+
+		return nil
+	}
+	rangeField := func(name string, typ uint16, value *wgtypes.Uint32Range) error {
+		if value == nil {
+			return nil
+		}
+		packed, err := packUint16Range(name, *value)
+		if err != nil {
+			return err
+		}
+
+		ae.Uint32(typ, packed)
+		return nil
+	}
+	stringField := func(typ uint16, value *string) {
+		if value != nil {
+			ae.String(typ, *value)
+		}
+	}
+
+	uint16Field(amneziaWGDeviceAJc, cfg.Jc)
+	uint16Field(amneziaWGDeviceAJmin, cfg.Jmin)
+	uint16Field(amneziaWGDeviceAJmax, cfg.Jmax)
+	uint16Field(amneziaWGDeviceAS1, cfg.S1)
+	uint16Field(amneziaWGDeviceAS2, cfg.S2)
+	uint16Field(amneziaWGDeviceAS3, cfg.S3)
+	uint16Field(amneziaWGDeviceAS4, cfg.S4)
+
+	for _, field := range []struct {
+		name  string
+		typ   uint16
+		value *wgtypes.Uint32Range
+	}{
+		{"H1", amneziaWGDeviceAH1, cfg.H1},
+		{"H2", amneziaWGDeviceAH2, cfg.H2},
+		{"H3", amneziaWGDeviceAH3, cfg.H3},
+		{"H4", amneziaWGDeviceAH4, cfg.H4},
+	} {
+		if err := headerField(field.name, field.typ, field.value); err != nil {
+			return err
+		}
+	}
+
+	stringField(amneziaWGDeviceAI1, cfg.I1)
+	stringField(amneziaWGDeviceAI2, cfg.I2)
+	stringField(amneziaWGDeviceAI3, cfg.I3)
+	stringField(amneziaWGDeviceAI4, cfg.I4)
+	stringField(amneziaWGDeviceAI5, cfg.I5)
+
+	if cfg.HeaderProtectionKey != nil {
+		ae.Bytes(amneziaWGDeviceAHeaderProtectionKey, (*cfg.HeaderProtectionKey)[:])
+	}
+
+	for _, field := range []struct {
+		name  string
+		typ   uint16
+		value *wgtypes.Uint32Range
+	}{
+		{"ContentPaddingAddition", amneziaWGDeviceAContentPaddingAddition, cfg.ContentPaddingAddition},
+		{"RekeyAfterTime", amneziaWGDeviceARekeyAfterTime, cfg.RekeyAfterTime},
+		{"RekeyTimeout", amneziaWGDeviceARekeyTimeout, cfg.RekeyTimeout},
+		{"RejectAfterTime", amneziaWGDeviceARejectAfterTime, cfg.RejectAfterTime},
+		{"KeepaliveTimeout", amneziaWGDeviceAKeepaliveTimeout, cfg.KeepaliveTimeout},
+		{"MaxHandshakeAttempts", amneziaWGDeviceAMaxHandshakeAttempts, cfg.MaxHandshakeAttempts},
+	} {
+		if err := rangeField(field.name, field.typ, field.value); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func packUint32Range(r wgtypes.Uint32Range) uint64 {
+	return uint64(r.Max)<<32 | uint64(r.Min)
+}
+
+func packUint16Range(name string, r wgtypes.Uint32Range) (uint32, error) {
+	if !r.Valid() || r.Min > uint32(^uint16(0)) || r.Max > uint32(^uint16(0)) {
+		return 0, fmt.Errorf("wglinux: invalid %s range for the AmneziaWG kernel API: %s", name, r)
+	}
+
+	return uint32(r.Max)<<16 | uint32(r.Min), nil
 }
 
 // ipBatchChunk is a tunable allowed IP batch limit per peer.
@@ -147,6 +271,7 @@ func buildBatches(cfg wgtypes.Config) []wgtypes.Config {
 				pcfg.PresharedKey = p.PresharedKey
 				pcfg.Endpoint = p.Endpoint
 				pcfg.PersistentKeepaliveInterval = p.PersistentKeepaliveInterval
+				pcfg.PersistentKeepaliveIntervalRange = p.PersistentKeepaliveIntervalRange
 
 				// Important: do not move or appending peers won't work.
 				pcfg.ReplaceAllowedIPs = p.ReplaceAllowedIPs
@@ -171,6 +296,10 @@ func buildBatches(cfg wgtypes.Config) []wgtypes.Config {
 
 // encodePeer returns a function to encode PeerConfig nested attributes.
 func encodePeer(p wgtypes.PeerConfig) func(ae *netlink.AttributeEncoder) error {
+	return encodePeerProtocol(p, false, unix.WG_GENL_VERSION)
+}
+
+func encodePeerProtocol(p wgtypes.PeerConfig, amneziaWG bool, version uint8) func(ae *netlink.AttributeEncoder) error {
 	return func(ae *netlink.AttributeEncoder) error {
 		ae.Bytes(unix.WGPEER_A_PUBLIC_KEY, p.PublicKey[:])
 
@@ -197,8 +326,29 @@ func encodePeer(p wgtypes.PeerConfig) func(ae *netlink.AttributeEncoder) error {
 			ae.Do(unix.WGPEER_A_ENDPOINT, encodeSockaddr(*p.Endpoint))
 		}
 
-		if p.PersistentKeepaliveInterval != nil {
-			ae.Uint16(unix.WGPEER_A_PERSISTENT_KEEPALIVE_INTERVAL, uint16(p.PersistentKeepaliveInterval.Seconds()))
+		if p.PersistentKeepaliveIntervalRange != nil {
+			if !amneziaWG {
+				return fmt.Errorf("wglinux: persistent keepalive ranges require an AmneziaWG device")
+			}
+			packed, err := packUint16Range("PersistentKeepaliveInterval", *p.PersistentKeepaliveIntervalRange)
+			if err != nil {
+				return err
+			}
+			if version < 3 {
+				if p.PersistentKeepaliveIntervalRange.Min != p.PersistentKeepaliveIntervalRange.Max {
+					return fmt.Errorf("wglinux: persistent keepalive ranges require AmneziaWG generic netlink version 3 or newer")
+				}
+				ae.Uint16(unix.WGPEER_A_PERSISTENT_KEEPALIVE_INTERVAL, uint16(p.PersistentKeepaliveIntervalRange.Min))
+			} else {
+				ae.Uint32(unix.WGPEER_A_PERSISTENT_KEEPALIVE_INTERVAL, packed)
+			}
+		} else if p.PersistentKeepaliveInterval != nil {
+			seconds := uint16(p.PersistentKeepaliveInterval.Seconds())
+			if amneziaWG && version >= 3 {
+				ae.Uint32(unix.WGPEER_A_PERSISTENT_KEEPALIVE_INTERVAL, uint32(seconds)<<16|uint32(seconds))
+			} else {
+				ae.Uint16(unix.WGPEER_A_PERSISTENT_KEEPALIVE_INTERVAL, seconds)
+			}
 		}
 
 		// Only apply allowed IPs if necessary.

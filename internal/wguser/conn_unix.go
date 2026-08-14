@@ -11,6 +11,11 @@ import (
 	"path/filepath"
 )
 
+const (
+	wireGuardSocketDirectory = "/var/run/wireguard"
+	amneziaWGSocketDirectory = "/var/run/amneziawg"
+)
+
 // dial is the default implementation of Client.dial.
 func dial(device string) (net.Conn, error) {
 	return net.Dial("unix", device)
@@ -21,8 +26,13 @@ func find() ([]string, error) {
 	return findUNIXSockets([]string{
 		// It seems that /var/run is a common location between Linux and the
 		// BSDs, even though it's a symlink on Linux.
-		"/var/run/wireguard",
+		wireGuardSocketDirectory,
+		amneziaWGSocketDirectory,
 	})
+}
+
+func isAmneziaWGDevice(device string) bool {
+	return filepath.Clean(filepath.Dir(device)) == amneziaWGSocketDirectory
 }
 
 // findUNIXSockets looks for UNIX socket files in the specified directories.

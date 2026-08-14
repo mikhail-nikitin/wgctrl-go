@@ -23,6 +23,15 @@ func newClients() ([]wginternal.Client, error) {
 		clients = append(clients, kc)
 	}
 
+	// AmneziaWG has a separate in-kernel generic netlink family.
+	ac, ok, err := wglinux.NewAmneziaWG()
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		clients = append(clients, ac)
+	}
+
 	// Although it isn't recommended to use userspace implementations on Linux,
 	// it can be used. We make use of it in integration tests as well.
 	uc, err := wguser.New()

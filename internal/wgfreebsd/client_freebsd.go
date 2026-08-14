@@ -166,6 +166,10 @@ func (c *Client) Device(name string) (*wgtypes.Device, error) {
 
 // ConfigureDevice implements wginternal.Client.
 func (c *Client) ConfigureDevice(name string, cfg wgtypes.Config) error {
+	if wginternal.RequiresAmneziaWG(cfg) {
+		return os.ErrNotExist
+	}
+
 	// Check if there is a peer with the UpdateOnly flag set.
 	// This is not supported on FreeBSD yet. So error out..
 	// TODO(stv0g): remove this check once kernel support has landed.

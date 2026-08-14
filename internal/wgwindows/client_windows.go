@@ -230,6 +230,10 @@ func (c *Client) Device(name string) (*wgtypes.Device, error) {
 
 // ConfigureDevice implements wginternal.Client.
 func (c *Client) ConfigureDevice(name string, cfg wgtypes.Config) error {
+	if wginternal.RequiresAmneziaWG(cfg) {
+		return os.ErrNotExist
+	}
+
 	handle, err := c.interfaceHandle(name)
 	if err != nil {
 		return err

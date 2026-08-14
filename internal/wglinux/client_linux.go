@@ -23,6 +23,7 @@ var _ wginternal.Client = &Client{}
 type Client struct {
 	c      *genetlink.Conn
 	family genetlink.Family
+	proto  protocol
 
 	interfaces func() ([]string, error)
 }
@@ -30,6 +31,17 @@ type Client struct {
 // New creates a new Client and returns whether or not the generic netlink
 // interface is available.
 func New() (*Client, bool, error) {
+	return newClient(wireGuardProtocol)
+}
+
+// NewAmneziaWG creates a new Client for the in-kernel AmneziaWG
+// implementation and returns whether its generic netlink interface is
+// available.
+func NewAmneziaWG() (*Client, bool, error) {
+	return newClient(amneziaWGProtocol)
+}
+
+func newClient(proto protocol) (*Client, bool, error) {
 	c, err := genetlink.Dial(nil)
 	if err != nil {
 		return nil, false, err
@@ -43,12 +55,16 @@ func New() (*Client, bool, error) {
 		_ = c.SetOption(o, true)
 	}
 
-	return initClient(c)
+	return initClientProtocol(c, proto)
 }
 
 // initClient is the internal Client constructor used in some tests.
 func initClient(c *genetlink.Conn) (*Client, bool, error) {
-	f, err := c.GetFamily(unix.WG_GENL_NAME)
+	return initClientProtocol(c, wireGuardProtocol)
+}
+
+func initClientProtocol(c *genetlink.Conn, proto protocol) (*Client, bool, error) {
+	f, err := c.GetFamily(proto.familyName)
 	if err != nil {
 		_ = c.Close()
 
@@ -63,9 +79,12 @@ func initClient(c *genetlink.Conn) (*Client, bool, error) {
 	return &Client{
 		c:      c,
 		family: f,
+		proto:  proto,
 
-		// By default, gather only WireGuard interfaces using rtnetlink.
-		interfaces: rtnlInterfaces,
+		// By default, gather only interfaces for this protocol using rtnetlink.
+		interfaces: func() ([]string, error) {
+			return rtnlInterfacesKind(proto.kind)
+		},
 	}, true, nil
 }
 
@@ -121,14 +140,26 @@ func (c *Client) Device(name string) (*wgtypes.Device, error) {
 		return nil, err
 	}
 
-	return parseDevice(msgs)
+	d, err := parseDeviceProtocol(msgs, c.proto.amneziaWG, c.family.Version)
+	if err != nil {
+		return nil, err
+	}
+	if c.proto.amneziaWG && d.AmneziaWG == nil {
+		d.AmneziaWG = &wgtypes.AmneziaWG{}
+	}
+
+	return d, nil
 }
 
 // ConfigureDevice implements wginternal.Client.
 func (c *Client) ConfigureDevice(name string, cfg wgtypes.Config) error {
+	if wginternal.RequiresAmneziaWG(cfg) && !c.proto.amneziaWG {
+		return os.ErrNotExist
+	}
+
 	// Large configurations are split into batches for use with netlink.
 	for _, b := range buildBatches(cfg) {
-		attrs, err := configAttrs(name, b)
+		attrs, err := configAttrsProtocol(name, b, c.proto.amneziaWG, c.family.Version)
 		if err != nil {
 			return err
 		}
@@ -150,7 +181,7 @@ func (c *Client) execute(command uint8, flags netlink.HeaderFlags, attrb []byte)
 	msg := genetlink.Message{
 		Header: genetlink.Header{
 			Command: command,
-			Version: unix.WG_GENL_VERSION,
+			Version: c.family.Version,
 		},
 		Data: attrb,
 	}
@@ -181,6 +212,10 @@ func (c *Client) execute(command uint8, flags netlink.HeaderFlags, attrb []byte)
 
 // rtnlInterfaces uses rtnetlink to fetch a list of WireGuard interfaces.
 func rtnlInterfaces() ([]string, error) {
+	return rtnlInterfacesKind(wgKind)
+}
+
+func rtnlInterfacesKind(kind string) ([]string, error) {
 	// Use the stdlib's rtnetlink helpers to get ahold of a table of all
 	// interfaces, so we can begin filtering it down to just WireGuard devices.
 	tab, err := syscall.NetlinkRIB(unix.RTM_GETLINK, unix.AF_UNSPEC)
@@ -193,12 +228,16 @@ func rtnlInterfaces() ([]string, error) {
 		return nil, fmt.Errorf("wglinux: failed to parse rtnetlink messages: %v", err)
 	}
 
-	return parseRTNLInterfaces(msgs)
+	return parseRTNLInterfacesKind(msgs, kind)
 }
 
 // parseRTNLInterfaces unpacks rtnetlink messages and returns WireGuard
 // interface names.
 func parseRTNLInterfaces(msgs []syscall.NetlinkMessage) ([]string, error) {
+	return parseRTNLInterfacesKind(msgs, wgKind)
+}
+
+func parseRTNLInterfacesKind(msgs []syscall.NetlinkMessage, kind string) ([]string, error) {
 	var ifis []string
 	for _, m := range msgs {
 		// Only deal with link messages, and they must have an ifinfomsg
@@ -227,7 +266,7 @@ func parseRTNLInterfaces(msgs []syscall.NetlinkMessage) ([]string, error) {
 			case unix.IFLA_IFNAME:
 				ifi = ad.String()
 			case unix.IFLA_LINKINFO:
-				ad.Do(isWGKind(&isWG))
+				ad.Do(isDeviceKind(&isWG, kind))
 			}
 		}
 
@@ -250,6 +289,10 @@ const wgKind = "wireguard"
 // isWGKind parses netlink attributes to determine if a link is a WireGuard
 // device, then populates ok with the result.
 func isWGKind(ok *bool) func(b []byte) error {
+	return isDeviceKind(ok, wgKind)
+}
+
+func isDeviceKind(ok *bool, kind string) func(b []byte) error {
 	return func(b []byte) error {
 		ad, err := netlink.NewAttributeDecoder(b)
 		if err != nil {
@@ -261,7 +304,7 @@ func isWGKind(ok *bool) func(b []byte) error {
 				continue
 			}
 
-			if ad.String() == wgKind {
+			if ad.String() == kind {
 				*ok = true
 				return nil
 			}

@@ -16,6 +16,7 @@ import (
 const (
 	pipePrefix = `\\.\pipe\`
 	wgPrefix   = `ProtectedPrefix\Administrators\WireGuard\`
+	awgPrefix  = `ProtectedPrefix\Administrators\AmneziaWG\`
 )
 
 // dial is the default implementation of Client.dial.
@@ -32,7 +33,21 @@ func dial(device string) (net.Conn, error) {
 
 // find is the default implementation of Client.find.
 func find() ([]string, error) {
-	return findNamedPipes(wgPrefix)
+	wg, err := findNamedPipes(wgPrefix)
+	if err != nil {
+		return nil, err
+	}
+
+	awg, err := findNamedPipes(awgPrefix)
+	if err != nil {
+		return nil, err
+	}
+
+	return append(wg, awg...), nil
+}
+
+func isAmneziaWGDevice(device string) bool {
+	return strings.HasPrefix(strings.TrimPrefix(device, pipePrefix), awgPrefix)
 }
 
 // findNamedPipes looks for Windows named pipes that match the specified

@@ -223,6 +223,10 @@ func parseDevice(name string, ifio *wgh.WGInterfaceIO) (*wgtypes.Device, error) 
 
 // ConfigureDevice implements wginternal.Client.
 func (c *Client) ConfigureDevice(name string, cfg wgtypes.Config) error {
+	if wginternal.RequiresAmneziaWG(cfg) {
+		return os.ErrNotExist
+	}
+
 	// Currently read-only: we must determine if a device belongs to this driver,
 	// and if it does, return a sentinel so integration tests that configure a
 	// device can be skipped.
