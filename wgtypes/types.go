@@ -181,7 +181,7 @@ type Peer struct {
 	// A value of 0 indicates that persistent keepalives are disabled.
 	PersistentKeepaliveInterval time.Duration
 
-	// PersistentKeepaliveIntervalRange contains the full AmneziaWG v3.0
+	// PersistentKeepaliveIntervalRange contains the full AmneziaWG v3.0+
 	// keepalive interval range. PersistentKeepaliveInterval contains the
 	// range's minimum value for compatibility with WireGuard callers.
 	PersistentKeepaliveIntervalRange Uint32Range
@@ -277,7 +277,7 @@ type PeerConfig struct {
 	// A non-nil value of 0 will clear the persistent keepalive interval.
 	PersistentKeepaliveInterval *time.Duration
 
-	// PersistentKeepaliveIntervalRange specifies an AmneziaWG v3.0 keepalive
+	// PersistentKeepaliveIntervalRange specifies an AmneziaWG v3.0+ keepalive
 	// interval range, if not nil. It takes precedence over
 	// PersistentKeepaliveInterval when both fields are set.
 	PersistentKeepaliveIntervalRange *Uint32Range

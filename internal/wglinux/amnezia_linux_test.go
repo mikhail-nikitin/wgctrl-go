@@ -231,6 +231,63 @@ func TestParseAmneziaWGDeviceV3(t *testing.T) {
 	}
 }
 
+func TestAmneziaWG31Flags(t *testing.T) {
+	on, off := true, false
+	tests := []struct {
+		name  string
+		cfg   wgtypes.AmneziaWGConfig
+		attrs []netlink.Attribute
+		want  wgtypes.AmneziaWG
+	}{
+		{
+			name:  "random trailers only",
+			cfg:   wgtypes.AmneziaWGConfig{RandomTrailers: &on},
+			attrs: []netlink.Attribute{{Type: 33, Data: []byte{1}}},
+			want:  wgtypes.AmneziaWG{RandomTrailers: true},
+		},
+		{
+			name:  "disable cookies only",
+			cfg:   wgtypes.AmneziaWGConfig{DisableCookies: &on},
+			attrs: []netlink.Attribute{{Type: 34, Data: []byte{1}}},
+			want:  wgtypes.AmneziaWG{DisableCookies: true},
+		},
+		{
+			name: "clear both",
+			cfg:  wgtypes.AmneziaWGConfig{RandomTrailers: &off, DisableCookies: &off},
+			attrs: []netlink.Attribute{
+				{Type: 33, Data: []byte{0}},
+				{Type: 34, Data: []byte{0}},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := wgtypes.Config{AmneziaWG: &tt.cfg}
+			b, err := configAttrsProtocol(okName, cfg, true, 3)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Check the attribute IDs and widths against the kernel UAPI.
+			want := append([]netlink.Attribute{{Type: unix.WGDEVICE_A_IFNAME, Data: nlenc.Bytes(okName)}}, tt.attrs...)
+			if diff := cmp.Diff(m(want...), b); diff != "" {
+				t.Fatalf("unexpected netlink payload (-want +got):\n%s", diff)
+			}
+
+			d, err := parseDeviceProtocol([]genetlink.Message{{Data: b}}, true, 3)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(&tt.want, d.AmneziaWG); diff != "" {
+				t.Fatalf("unexpected AmneziaWG state (-want +got):\n%s", diff)
+			}
+
+			if _, err := configAttrsProtocol(okName, cfg, true, 2); err == nil {
+				t.Fatal("accepted v3.1 flags on generic netlink version 2")
+			}
+		})
+	}
+}
+
 func TestAmneziaWGKernelRangeValidation(t *testing.T) {
 	tests := []struct {
 		name string

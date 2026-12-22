@@ -130,6 +130,10 @@ func parseDeviceLoopProtocol(m genetlink.Message, amneziaWG bool, version uint8)
 			amneziaWGState(&d).KeepaliveTimeout = unpackUint16Range(ad.Uint32())
 		case amneziaWGDeviceAMaxHandshakeAttempts:
 			amneziaWGState(&d).MaxHandshakeAttempts = unpackUint16Range(ad.Uint32())
+		case amneziaWGDeviceARandomTrailers:
+			amneziaWGState(&d).RandomTrailers = ad.Uint8() != 0
+		case amneziaWGDeviceADisableCookies:
+			amneziaWGState(&d).DisableCookies = ad.Uint8() != 0
 		case unix.WGDEVICE_A_PEERS:
 			// Netlink array of peers.
 			//

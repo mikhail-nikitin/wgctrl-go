@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"golang.zx2c4.com/wireguard/wgctrl/internal/wginternal"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
@@ -184,6 +185,13 @@ func writeAmneziaWGConfig(w io.Writer, cfg wgtypes.AmneziaWGConfig) error {
 		if err := rangeField(field.name, field.value); err != nil {
 			return err
 		}
+	}
+
+	if cfg.RandomTrailers != nil {
+		fmt.Fprintf(w, "random_trailers=%d\n", wginternal.BoolToUint8(*cfg.RandomTrailers))
+	}
+	if cfg.DisableCookies != nil {
+		fmt.Fprintf(w, "disable_cookies=%d\n", wginternal.BoolToUint8(*cfg.DisableCookies))
 	}
 
 	return nil

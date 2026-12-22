@@ -85,6 +85,55 @@ persistent_keepalive_interval=20-25
 	}
 }
 
+func TestAmneziaWG31Flags(t *testing.T) {
+	on, off := true, false
+	tests := []struct {
+		cfg  wgtypes.AmneziaWGConfig
+		wire string
+		want wgtypes.AmneziaWG
+	}{
+		{
+			cfg:  wgtypes.AmneziaWGConfig{RandomTrailers: &on},
+			wire: "random_trailers=1\n",
+			want: wgtypes.AmneziaWG{RandomTrailers: true},
+		},
+		{
+			cfg:  wgtypes.AmneziaWGConfig{DisableCookies: &on},
+			wire: "disable_cookies=1\n",
+			want: wgtypes.AmneziaWG{DisableCookies: true},
+		},
+		{
+			cfg:  wgtypes.AmneziaWGConfig{RandomTrailers: &off, DisableCookies: &off},
+			wire: "random_trailers=0\ndisable_cookies=0\n",
+		},
+	}
+	for _, tt := range tests {
+		var buf bytes.Buffer
+		if err := writeConfig(&buf, wgtypes.Config{AmneziaWG: &tt.cfg}); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff(tt.wire, buf.String()); diff != "" {
+			t.Fatalf("unexpected userspace config (-want +got):\n%s", diff)
+		}
+
+		d, err := parseDevice(&buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff(&tt.want, d.AmneziaWG); diff != "" {
+			t.Fatalf("unexpected AmneziaWG state (-want +got):\n%s", diff)
+		}
+	}
+}
+
+func TestParseAmneziaWGInvalidBool(t *testing.T) {
+	for _, input := range []string{"random_trailers=2", "disable_cookies=invalid"} {
+		if _, err := parseDevice(strings.NewReader(input)); err == nil {
+			t.Errorf("accepted invalid setting %q", input)
+		}
+	}
+}
+
 func TestWriteConfigAmneziaWGInvalidRange(t *testing.T) {
 	r := wgtypes.Uint32Range{Min: 2, Max: 1}
 	err := writeConfig(&bytes.Buffer{}, wgtypes.Config{

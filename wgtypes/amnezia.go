@@ -76,6 +76,12 @@ type AmneziaWG struct {
 	RejectAfterTime        Uint32Range
 	KeepaliveTimeout       Uint32Range
 	MaxHandshakeAttempts   Uint32Range
+
+	// RandomTrailers reports whether random packet trailers are enabled (v3.1+).
+	RandomTrailers bool
+
+	// DisableCookies reports whether cookie replies are disabled (v3.1+).
+	DisableCookies bool
 }
 
 // An AmneziaWGConfig is an incremental AmneziaWG device configuration.
@@ -93,4 +99,10 @@ type AmneziaWGConfig struct {
 	RejectAfterTime        *Uint32Range
 	KeepaliveTimeout       *Uint32Range
 	MaxHandshakeAttempts   *Uint32Range
+
+	// RandomTrailers enables random packet trailers on AmneziaWG v3.1+.
+	RandomTrailers *bool
+
+	// DisableCookies disables cookie replies on AmneziaWG v3.1+.
+	DisableCookies *bool
 }

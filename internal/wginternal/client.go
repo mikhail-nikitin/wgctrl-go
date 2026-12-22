@@ -35,3 +35,11 @@ func RequiresAmneziaWG(cfg wgtypes.Config) bool {
 
 	return false
 }
+
+// BoolToUint8 encodes a boolean as 0 or 1 for the AmneziaWG protocols.
+func BoolToUint8(b bool) uint8 {
+	if b {
+		return 1
+	}
+	return 0
+}

@@ -9,7 +9,7 @@ const (
 	amneziaWGKind        = "amneziawg"
 )
 
-// AmneziaWG v3.0 device attributes. These values follow the public UAPI from
+// AmneziaWG device attributes. These values follow the public UAPI from
 // the AmneziaWG Linux kernel module. They are not part of x/sys/unix.
 const (
 	amneziaWGDeviceAJc uint16 = iota + 9
@@ -36,6 +36,9 @@ const (
 	amneziaWGDeviceARejectAfterTime
 	amneziaWGDeviceAKeepaliveTimeout
 	amneziaWGDeviceAMaxHandshakeAttempts
+	// AmneziaWG v3.1 still uses generic netlink version 3.
+	amneziaWGDeviceARandomTrailers
+	amneziaWGDeviceADisableCookies
 )
 
 type protocol struct {

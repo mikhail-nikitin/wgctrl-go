@@ -12,6 +12,7 @@ import (
 	"github.com/mdlayher/netlink"
 	"github.com/mdlayher/netlink/nlenc"
 	"golang.org/x/sys/unix"
+	"golang.zx2c4.com/wireguard/wgctrl/internal/wginternal"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
@@ -66,6 +67,10 @@ func configAttrsProtocol(name string, cfg wgtypes.Config, amneziaWG bool, versio
 }
 
 func encodeAmneziaWG(ae *netlink.AttributeEncoder, cfg wgtypes.AmneziaWGConfig, version uint8) error {
+	if version < 3 && (cfg.RandomTrailers != nil || cfg.DisableCookies != nil) {
+		return fmt.Errorf("wglinux: RandomTrailers and DisableCookies require AmneziaWG v3.1 or newer")
+	}
+
 	uint16Field := func(typ uint16, value *uint16) {
 		if value != nil {
 			ae.Uint16(typ, *value)
@@ -159,6 +164,13 @@ func encodeAmneziaWG(ae *netlink.AttributeEncoder, cfg wgtypes.AmneziaWGConfig, 
 		if err := rangeField(field.name, field.typ, field.value); err != nil {
 			return err
 		}
+	}
+
+	if cfg.RandomTrailers != nil {
+		ae.Uint8(amneziaWGDeviceARandomTrailers, wginternal.BoolToUint8(*cfg.RandomTrailers))
+	}
+	if cfg.DisableCookies != nil {
+		ae.Uint8(amneziaWGDeviceADisableCookies, wginternal.BoolToUint8(*cfg.DisableCookies))
 	}
 
 	return nil

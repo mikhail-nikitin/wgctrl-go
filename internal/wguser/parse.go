@@ -191,6 +191,10 @@ func (dp *deviceParser) Parse(key, value string) {
 		dp.amneziaWG().KeepaliveTimeout = dp.parseRange(value)
 	case "max_handshake_attempts":
 		dp.amneziaWG().MaxHandshakeAttempts = dp.parseRange(value)
+	case "random_trailers":
+		dp.amneziaWG().RandomTrailers = dp.parseBool(value)
+	case "disable_cookies":
+		dp.amneziaWG().DisableCookies = dp.parseBool(value)
 	}
 }
 
@@ -245,6 +249,18 @@ func (dp *deviceParser) peerParse(key, value string) {
 	case "protocol_version":
 		p.ProtocolVersion = dp.parseInt(value)
 	}
+}
+
+func (dp *deviceParser) parseBool(s string) bool {
+	if dp.err != nil {
+		return false
+	}
+
+	v, err := strconv.ParseBool(s)
+	if err != nil {
+		dp.err = err
+	}
+	return v
 }
 
 func (dp *deviceParser) parseUint16(s string) uint16 {
